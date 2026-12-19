@@ -3,6 +3,7 @@ package com.taskengine.pool;
 import com.taskengine.task.Task;
 import com.taskengine.task.TaskPriority;
 
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.Objects;
 
@@ -48,48 +49,70 @@ public final class ScheduledTask implements Comparable<ScheduledTask> {
         return Long.compare(a.sequenceNumber, b.sequenceNumber);
     };
 
+    private final long taskId;
     private final Task task;
     private final TaskPriority basePriority;
     private final TaskPriority effectivePriority;
     private final long sequenceNumber;
     private final long enqueueTimeNanos;
+    private final Instant submittedAt;
     private final boolean poisonPill;
 
     private ScheduledTask(
+            long taskId,
             Task task,
             TaskPriority basePriority,
             TaskPriority effectivePriority,
             long sequenceNumber,
             long enqueueTimeNanos,
+            Instant submittedAt,
             boolean poisonPill) {
+        this.taskId = taskId;
         this.task = task;
         this.basePriority = basePriority;
         this.effectivePriority = effectivePriority;
         this.sequenceNumber = sequenceNumber;
         this.enqueueTimeNanos = enqueueTimeNanos;
+        this.submittedAt = submittedAt;
         this.poisonPill = poisonPill;
     }
 
     /** Creates a normal task entry with initial effective priority equal to {@code priority}. */
     public static ScheduledTask of(Task task, TaskPriority priority, long sequenceNumber, long enqueueTimeNanos) {
+        return of(sequenceNumber + 1, task, priority, sequenceNumber, enqueueTimeNanos, Instant.now());
+    }
+
+    /** Creates a normal task entry with an explicit unique ID and submission timestamp. */
+    public static ScheduledTask of(
+            long taskId,
+            Task task,
+            TaskPriority priority,
+            long sequenceNumber,
+            long enqueueTimeNanos,
+            Instant submittedAt) {
         Objects.requireNonNull(task, "task must not be null");
         Objects.requireNonNull(priority, "priority must not be null");
-        return new ScheduledTask(task, priority, priority, sequenceNumber, enqueueTimeNanos, false);
+        Objects.requireNonNull(submittedAt, "submittedAt must not be null");
+        return new ScheduledTask(taskId, task, priority, priority, sequenceNumber, enqueueTimeNanos, submittedAt, false);
     }
 
     /** Creates a shutdown sentinel that always sorts behind every real task. */
     public static ScheduledTask poisonPill(Task poisonPillTask, long sequenceNumber, long enqueueTimeNanos) {
         Objects.requireNonNull(poisonPillTask, "poisonPillTask must not be null");
-        return new ScheduledTask(poisonPillTask, TaskPriority.LOW, TaskPriority.LOW, sequenceNumber, enqueueTimeNanos, true);
+        return new ScheduledTask(-1L, poisonPillTask, TaskPriority.LOW, TaskPriority.LOW, sequenceNumber, enqueueTimeNanos, Instant.now(), true);
     }
 
-    /** Returns a copy with a promoted effective priority, preserving original FIFO order and enqueue time. */
+    /** Returns a copy with a promoted effective priority, preserving original ID, FIFO order, and timestamps. */
     public ScheduledTask withEffectivePriority(TaskPriority newEffectivePriority) {
         Objects.requireNonNull(newEffectivePriority, "newEffectivePriority must not be null");
         if (poisonPill) {
             return this;
         }
-        return new ScheduledTask(task, basePriority, newEffectivePriority, sequenceNumber, enqueueTimeNanos, false);
+        return new ScheduledTask(taskId, task, basePriority, newEffectivePriority, sequenceNumber, enqueueTimeNanos, submittedAt, false);
+    }
+
+    public long getTaskId() {
+        return taskId;
     }
 
     public Task getTask() {
@@ -110,6 +133,10 @@ public final class ScheduledTask implements Comparable<ScheduledTask> {
 
     public long getEnqueueTimeNanos() {
         return enqueueTimeNanos;
+    }
+
+    public Instant getSubmittedAt() {
+        return submittedAt;
     }
 
     public boolean isPoisonPill() {

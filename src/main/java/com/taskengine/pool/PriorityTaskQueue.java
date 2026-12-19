@@ -4,6 +4,7 @@ import com.taskengine.task.Task;
 import com.taskengine.task.TaskPriority;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -72,9 +73,49 @@ public final class PriorityTaskQueue {
         Objects.requireNonNull(priority, "priority must not be null");
         lock.lock();
         try {
-            ScheduledTask entry = ScheduledTask.of(task, priority, sequence.getAndIncrement(), System.nanoTime());
+            long seq = sequence.getAndIncrement();
+            ScheduledTask entry = ScheduledTask.of(seq + 1, task, priority, seq, System.nanoTime(), Instant.now());
             queue.add(entry);
             notEmpty.signal();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Enqueues a task with an explicit unique task ID and records its submission timestamp. */
+    public ScheduledTask enqueue(long taskId, Task task, TaskPriority priority) {
+        Objects.requireNonNull(task, "task must not be null");
+        Objects.requireNonNull(priority, "priority must not be null");
+        lock.lock();
+        try {
+            ScheduledTask entry = ScheduledTask.of(
+                    taskId, task, priority, sequence.getAndIncrement(), System.nanoTime(), Instant.now());
+            queue.add(entry);
+            notEmpty.signal();
+            return entry;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Atomically removes and returns all queued non-poison-pill tasks.
+     * Used by immediate shutdown ({@code shutdownNow()}) so unstarted tasks can be
+     * accounted for as cancelled and returned to the caller.
+     */
+    public List<ScheduledTask> drainPendingTasks() {
+        lock.lock();
+        try {
+            List<ScheduledTask> drained = new ArrayList<>();
+            for (ScheduledTask item : queue) {
+                if (!item.isPoisonPill()) {
+                    drained.add(item);
+                }
+            }
+            for (ScheduledTask item : drained) {
+                queue.remove(item);
+            }
+            return drained;
         } finally {
             lock.unlock();
         }
